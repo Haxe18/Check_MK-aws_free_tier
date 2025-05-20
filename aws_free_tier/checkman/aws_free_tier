@@ -1,0 +1,13 @@
+title: AWS Free Tier
+agents: aws
+catalog: cloud/aws
+license: WTFPL
+distribution: check_mk
+description:
+ This check monitors the usage of your AWS Free Tier resources. It retrieves
+ current usage data for various AWS services that are part of the Free Tier
+ and reports it as a percentage of the allocated free limit. This allows you
+ to track your consumption and avoid unexpected costs.
+
+discovery:
+ One service is created for each used Free Tier.
