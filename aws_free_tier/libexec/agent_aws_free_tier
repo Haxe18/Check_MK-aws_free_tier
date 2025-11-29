@@ -38,42 +38,47 @@ Example:
 """
 
 import argparse
-import os
 import json
+import os
+import sys
 import time
-from typing import Dict, Any, List
 from pathlib import Path
-import boto3
-from botocore.client import Config
-import setproctitle
+from typing import Any
 
+import boto3
+import setproctitle
+from botocore.client import Config
 from cmk.utils.paths import tmp_dir
 
-def cache_path(profile) -> str:
-    """
-    Returns the path to the cache file for the given profile.
-    """
 
-    # Create the AWSCacheFilePath
-    aws_cache_file = os.path.join(tmp_dir, 'agents', 'agent_aws_free_tier')
-    # Create the dir to store the cache
+def cache_path(profile: str) -> str:
+    """Return the path to the cache file for the given profile.
+
+    Args:
+        profile: Identifier for the cache file (typically last 4 chars of access key).
+
+    Returns:
+        Absolute path to the JSON cache file.
+    """
+    aws_cache_file = os.path.join(tmp_dir, "agents", "agent_aws_free_tier")
     Path(aws_cache_file).mkdir(parents=True, exist_ok=True)
-
-    # Create and return the json to store the cache later
     return os.path.join(aws_cache_file, f"aws_free_tier_{profile}.json")
 
-def load_cache(path, ttl) -> (dict, None):
-    """
-    Loads the cache from the given path and returns the data if it's not expired.
-    """
 
-    # Initial return an empty dict
-    data_to_return = {}
+def load_cache(path: str, ttl: int) -> tuple[dict[str, Any], int | None]:
+    """Load cached data if not expired.
 
-    # Check if cache file exists
+    Args:
+        path: Path to the cache file.
+        ttl: Time-to-live in seconds.
+
+    Returns:
+        Tuple of (data, timestamp) where timestamp is the cache file's mtime,
+        or (empty dict, None) if cache is missing/expired/invalid.
+    """
     if not os.path.exists(path):
         # Stop here return emtpy data + No Timestamp
-        return data_to_return, None
+        return {}, None
 
     # Store the modification unix timestamp of the file
     file_mod_time = int(os.path.getmtime(path))
@@ -81,39 +86,45 @@ def load_cache(path, ttl) -> (dict, None):
     # If file older than ttl
     if time.time() - file_mod_time > ttl:
         # Stop here return emtpy data + No Timestamp
-        return data_to_return, None
+        return {}, None
 
     try:
         # Open cache
-        with open(path, 'r', encoding='utf-8') as cache_file:
-            # Read in Data from json file
-            data_to_return = json.load(cache_file)
-            # Return data and modification time
-            return data_to_return, file_mod_time
+        with open(path, "r", encoding="utf-8") as cache_file:
+            # Return Data from json file and modification time
+            return json.load(cache_file), file_mod_time
     except json.JSONDecodeError:
         # Stop here return emtpy data + No Timestamp
-        return data_to_return, None
+        return {}, None
 
-def save_cache(path, data) -> None:
-    """
-    Saves the given data to the cache file at the given path.
-    """
 
-    with open(path, 'w', encoding='utf-8') as cache_file:
+def save_cache(path: str, data: dict[str, Any]) -> None:
+    """Save data to cache file.
+
+    Args:
+        path: Path to the cache file.
+        data: Data to serialize as JSON.
+    """
+    with open(path, "w", encoding="utf-8") as cache_file:
         json.dump(data, cache_file)
 
 
-def get_aws_free_tier_usage(access_key: str, secret_key: str, check_12_month: bool) -> Dict[str, List[Dict[str, Any]]]:
-    """
-    Retrieves AWS Free Tier usage data using the AWS 'freetier' API.
-    Handles pagination and errors.
-    """
+def get_aws_free_tier_usage(
+    access_key: str, secret_key: str, check_12_month: bool
+) -> dict[str, list[dict[str, Any]]]:
+    """Retrieve AWS Free Tier usage data via the 'freetier' API.
 
-    # Inti configs for boto3
-    config = Config(
-        read_timeout=3,
-        connect_timeout=3,
-    )
+    Handles pagination automatically to fetch all usage entries.
+
+    Args:
+        access_key: AWS Access Key ID.
+        secret_key: AWS Secret Access Key.
+        check_12_month: If True, mark 12-month Free Tier items for warning.
+
+    Returns:
+        Dict with 'FreeTierUsage' key containing list of usage entries.
+    """
+    config = Config(read_timeout=3, connect_timeout=3)
 
     # Init boto3 instance to
     # us-east-1 = https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/freetier.html
@@ -125,7 +136,7 @@ def get_aws_free_tier_usage(access_key: str, secret_key: str, check_12_month: bo
         config=config,
     )
     # Init results List
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     # Initial request fetch first 100 results
     response = client.get_free_tier_usage(maxResults=100)
     # Store response into results, fallback to emtpy list on error
@@ -143,44 +154,47 @@ def get_aws_free_tier_usage(access_key: str, secret_key: str, check_12_month: bo
     # Loop over all results
     for result in results:
         # Initial set the force12MonthsWarn to False
-        result['force12MonthsWarn'] = False
+        result["force12MonthsWarn"] = False
 
         # Check if the result is in 12-month Free Tier and we should warn
-        if "12monthsfree" in result.get('freeTierType', '').lower().replace(' ','') and check_12_month:
-            result['force12MonthsWarn'] = True
+        if (
+            "12monthsfree" in result.get("freeTierType", "").lower().replace(" ", "")
+            and check_12_month
+        ):
+            result["force12MonthsWarn"] = True
 
     # Return the results, Mark as FreeTierUsage
-    return {'FreeTierUsage': results}
+    return {"FreeTierUsage": results}
 
 
 def main() -> None:
+    """Main entry point for the AWS Free Tier special agent.
+
+    Parses command-line arguments, fetches Free Tier usage data (with caching),
+    and outputs JSON in Checkmk agent format.
     """
-    Main function for the special agent script. Handles command-line
-    arguments and calls the appropriate functions.
-    Print the fetched free tiers as json.
-    """
+
+    # Call setproctitle (aka. set process name) to hide the passed secret key
+    setproctitle.setproctitle("aws_free_tier_agent")
+
     parser = argparse.ArgumentParser(
         description="Monitors AWS Free Tier usage.",
         formatter_class=argparse.RawTextHelpFormatter,  # Preserve newlines in help
     )
+    parser.add_argument("--access-key", required=True, help="AWS Access Key ID")
+    parser.add_argument("--secret-key", required=True, help="AWS Secret Access Key")
     parser.add_argument(
-        "--access-key", required=True, help="Your AWS Access Key ID."
-    )
-    parser.add_argument(
-        "--secret-key", required=True, help="Your AWS Secret Access Key."
-    )
-    parser.add_argument(
-        "--cache-ttl", type=int, default=3600, help="Time to cache aws api response"
+        "--cache-ttl",
+        type=int,
+        default=3600,
+        help="Cache TTL in seconds (default: 3600)",
     )
     parser.add_argument(
         "--check-12-month",
         action="store_true",
-        help="Include 12-month Free Tier limits in checks.",
+        help="Warn on usage of 12-month Free Tier resources",
     )
     args = parser.parse_args()
-
-    # Call setproctitle (aka. set process name) to hide the passed secret key
-    setproctitle.setproctitle('aws_free_tier_agent')
 
     # Define the cache file, based on parts of the access key
     cache_file = cache_path(args.access_key[-4:])
@@ -191,21 +205,28 @@ def main() -> None:
     if not data and not cache_timestamp:
         try:
             # Fetch aws free tier data
-            data = get_aws_free_tier_usage(args.access_key, args.secret_key, args.check_12_month)
+            data = get_aws_free_tier_usage(
+                args.access_key, args.secret_key, args.check_12_month
+            )
             # Store the saved data into cache
             save_cache(cache_file, data)
             # Cache created succesfull add current timestamp as cache_timestamp
             cache_timestamp = int(time.time())
-        except Exception as error:    # pylint: disable=broad-exception-caught
+            # Define info about a possible cache timestamp
+            print("INFO: Fetched fresh Free Tier data", file=sys.stderr)
+        except Exception as error:  # pylint: disable=broad-exception-caught
             # Error occurred, print
-            data = {'FreeTierUsage': [{"error": str(error)}]}
+            print(f"ERROR: Failed to fetch Free Tier data: {error}", file=sys.stderr)
+            data = {"FreeTierUsage": [{"error": str(error)}]}
 
     # Define info about a possible cache timestamp
-    cache_details = f":cached({cache_timestamp},{args.cache_ttl})" if cache_timestamp else ''
-
+    cache_details = (
+        f":cached({cache_timestamp},{args.cache_ttl})" if cache_timestamp else ""
+    )
     # Print fetched details, including info how old the cache is
     print(f"<<<aws_free_tier:sep(0){cache_details}>>>")
     print(json.dumps(data))
+
 
 if __name__ == "__main__":
     main()

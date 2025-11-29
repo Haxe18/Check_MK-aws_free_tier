@@ -2,7 +2,13 @@
 # Shebang needed only for editors
 
 from cmk.rulesets.v1.form_specs import Dictionary, DictElement, Float
-from cmk.rulesets.v1.rule_specs import CheckParameters, HostAndItemCondition, Topic, Title
+from cmk.rulesets.v1.rule_specs import (
+    CheckParameters,
+    HostAndItemCondition,
+    Topic,
+    Title,
+)
+
 
 def _parameter_valuespec_aws_free_tier_levels():
     return Dictionary(
@@ -18,6 +24,7 @@ def _parameter_valuespec_aws_free_tier_levels():
             ),
         },
     )
+
 
 rule_spec_aws_free_tier_levels = CheckParameters(
     name="aws_free_tier_levels",  # exakt wie check_ruleset_name im Check-Plugin!

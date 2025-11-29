@@ -1,4 +1,4 @@
-name: Create Checkmk MKP Release
+name: Release AWS Free Tier MKP
 
 on:
   push:
@@ -18,93 +18,22 @@ jobs:
       with:
         fetch-depth: 0 # Fetch all history for changelog generation
 
-    - name: Define plugin name, tag, version, short hash and git url
+    - name: Define environment variables
       run: |
         echo "PLUGIN_NAME=aws_free_tier" >> $GITHUB_ENV
+        echo "PLUGIN_DIR=aws_free_tier" >> $GITHUB_ENV
         echo "PLUGIN_TAG=$GITHUB_REF_NAME" >> $GITHUB_ENV
-        echo "PLUGIN_VERSION=${GITHUB_REF_NAME:1}" >> $GITHUB_ENV
-        echo "PLUGIN_COMMIT_SHORT_SHA=$(git rev-parse --short ${{ github.sha }})" >> $GITHUB_ENV
-        echo "PLUGIN_GIT_URL=${GITHUB_SERVER_URL}/${{ github.repository }}" >> $GITHUB_ENV
+        echo "PLUGIN_VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
 
-    - name: Create temporary build directory for MKP
+    - name: Build MKP package
       run: |
-        mkdir mkp_build
-        # This directory will hold the content that goes into cmk_addons_plugins.tar
-        mkdir mkp_build/plugin_content
+        chmod +x ./build_aws_free_tier.sh
+        ./build_aws_free_tier.sh "${{ env.PLUGIN_VERSION }}" --ci \
+          --author "${{ github.actor }}" \
+          --git-url "${GITHUB_SERVER_URL}/${{ github.repository }}"
 
-    - name: Prepare plugin files for internal tar
-      run: |
-        # Copy the main plugin directory (aws_free_tier) into the plugin_content
-        cp -R aws_free_tier mkp_build/plugin_content/
-
-    - name: Prepare files for production, remove all comments
-      run: |
-        echo "Removing comments from Python files..."
-        find mkp_build/plugin_content/ -type f -print0 | while IFS= read -r -d $'\0' file; do
-          echo "Processing file: $file"
-          # Remove lines that are entirely comments or start with a comment after whitespace
-          sed -i '/^#!.*$/!{ /^\s*#/d }' "$file"
-          # Optionally, remove comments that appear at the end of a line (after code)
-          # sed -i 's/\s*#.*$//' "$file"
-        done
-        echo "Finished removing comments."
-
-    - name: Create info and info.json files
-      run: |
-        # Create the list of files used in the plugin dynamic.
-        # - find aws_free_tier/ -type f: Search for all files in the aws_free_tier folder
-        # - sed 's/^/'/;s/$/'/' : Adds an " to front and end of the filename
-        # - paste -sd, : Create a single sind out of all files, separated by a Komma
-        PLUGIN_FILES=$(find aws_free_tier/ -type f | sed 's/^/"/;s/$/"/' | paste -sd,)
-
-        # Create custom json like cmk config
-        cat <<EOF > mkp_build/info
-        {
-          'author': '${{ github.actor }}',
-          'description': 'A AWS Free Tier Monitoring Plugin to monitor all aws free tiers',
-          'download_url': '${{ env.PLUGIN_GIT_URL }}',
-          'files': {'cmk_addons_plugins': [ ${PLUGIN_FILES} ] },
-          'name': 'aws_free_tier',
-          'title': 'AWS Free Tier Monitoring Plugin',
-          'version': '${{ env.PLUGIN_VERSION }}',
-          'version.min_required': '2.4.0',
-          'version.packaged': 'Github Actions at ref ${{ env.PLUGIN_COMMIT_SHORT_SHA }}',
-          'version.usable_until': None
-        }
-        EOF
-
-        # Created a valid info.json file with a the generated file list
-        cat <<EOF > mkp_build/info.json
-        {
-          "author": "${{ github.actor }}",
-          "description": "A AWS Free Tier Monitoring Plugin to monitor all aws free tiers",
-          "download_url": "${{ env.PLUGIN_GIT_URL }}",
-          "files": {"cmk_addons_plugins": [ ${PLUGIN_FILES} ] },
-          "name": "aws_free_tier",
-          "title": "AWS Free Tier Monitoring Plugin",
-          "version": "${{ env.PLUGIN_VERSION }}",
-          "version.min_required": "2.4.0",
-          "version.packaged": "Github Actions at ref ${{ env.PLUGIN_COMMIT_SHORT_SHA }}",
-          "version.usable_until": null
-        }
-        EOF
-
-    - name: Create internal cmk_addons_plugins.tar
-      run: |
-        # Create the tar from the content within plugin_content
-        # The -C mkp_build/plugin_content ensures that 'aws_free_tier' is the top-level directory inside the tar
-        tar -cvf mkp_build/cmk_addons_plugins.tar -C mkp_build/plugin_content aws_free_tier
-
-    - name: Create final MKP package
-      run: |
-        PACKAGE_NAME="${{ env.PLUGIN_NAME }}"
-        VERSION="${{ env.PLUGIN_VERSION }}"
-        MKP_FILENAME="${PACKAGE_NAME}-${VERSION}.mkp"
-
-        # Create the final .tar.gz (MKP) from the prepared files
-        # The -C mkp_build ensures that info, info.json, and cmk_addons_plugins.tar are at the root of the MKP
-        tar -czvf "$MKP_FILENAME" -C mkp_build/ info info.json cmk_addons_plugins.tar
-        echo "MKP_FILENAME=$MKP_FILENAME" >> $GITHUB_ENV
+        # Set MKP filename for later steps
+        echo "MKP_FILENAME=${{ env.PLUGIN_NAME }}-${{ env.PLUGIN_VERSION }}.mkp" >> $GITHUB_ENV
 
     - name: Get previous tag for changelog
       id: get_previous_tag
@@ -120,10 +49,10 @@ jobs:
 
         if [ -z "$PREVIOUS_TAG" ]; then
           echo "No previous tag found. Generating changelog from all commits."
-          CHANGELOG=$(git log --pretty=format:"- %s" --reverse)
+          CHANGELOG=$(git log --pretty=format:"- %s%w(0,4,4)%+b" --reverse -- ${{ env.PLUGIN_DIR }}/)
         else
           echo "Generating changelog from $PREVIOUS_TAG to $CURRENT_TAG."
-          CHANGELOG=$(git log --pretty=format:"- %s" "$PREVIOUS_TAG".."$CURRENT_TAG" --reverse)
+          CHANGELOG=$(git log --pretty=format:"- %s%w(0,4,4)%+b" "$PREVIOUS_TAG".."$CURRENT_TAG" --reverse -- ${{ env.PLUGIN_DIR }}/)
         fi
 
         echo "CHANGELOG<<EOF" >> $GITHUB_OUTPUT
@@ -134,10 +63,19 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ env.PLUGIN_TAG }}
-        name: Release ${{ env.PLUGIN_TAG }}
+        name: AWS Free Tier ${{ env.PLUGIN_VERSION }}
         body: |
-          ## Changes in ${{ env.PLUGIN_TAG }}
+          ## AWS Free Tier Monitoring Plugin ${{ env.PLUGIN_VERSION }}
+
+          Monitors AWS Free Tier usage and provides forecasts without incurring API costs.
+
+          ### Changes
           ${{ steps.generate_changelog.outputs.CHANGELOG }}
+
+          ### Installation
+          ```bash
+          mkp install ${{ env.MKP_FILENAME }}
+          ```
         files: |
           ${{ env.MKP_FILENAME }}
       env:

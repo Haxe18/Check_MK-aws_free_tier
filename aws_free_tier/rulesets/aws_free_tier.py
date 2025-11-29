@@ -14,11 +14,12 @@ from cmk.rulesets.v1.form_specs import (
 from cmk.rulesets.v1.form_specs._basic import Integer
 from cmk.rulesets.v1.rule_specs import Topic, SpecialAgent
 
+
 def _valuespec_special_agents_aws_free_tier():
     return Dictionary(
         title=Title("AWS Free Tier Configuration"),
         elements={
-             "aws_access_key_id": DictElement(
+            "aws_access_key_id": DictElement(
                 parameter_form=String(
                     title=Title("AWS Access Key ID"),
                 ),
@@ -34,7 +35,9 @@ def _valuespec_special_agents_aws_free_tier():
             ),
             "check_12_month_limit": DictElement(
                 parameter_form=BooleanChoice(
-                    label=Label("Warn on usage of resources free for the first 12 months."),
+                    label=Label(
+                        "Warn on usage of resources free for the first 12 months."
+                    ),
                     prefill=DefaultValue(False),
                 ),
                 required=True,
@@ -52,6 +55,7 @@ def _valuespec_special_agents_aws_free_tier():
             ),
         },
     )
+
 
 rule_spec_aws_free_tier = SpecialAgent(
     name="aws_free_tier",
