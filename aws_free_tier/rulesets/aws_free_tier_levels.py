@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
 # Shebang needed only for editors
 
-from cmk.rulesets.v1.form_specs import Dictionary, DictElement, Float
+from cmk.rulesets.v1.form_specs import (
+    DefaultValue,
+    DictElement,
+    Dictionary,
+    Float,
+    List,
+    String,
+)
 from cmk.rulesets.v1.rule_specs import (
     CheckParameters,
+    Help,
     HostAndItemCondition,
-    Topic,
     Title,
+    Topic,
 )
 
 
@@ -15,11 +23,15 @@ def _parameter_valuespec_aws_free_tier_levels():
         title=Title("Levels for AWS Free Tier"),
         elements={
             "warning": DictElement(
-                parameter_form=Float(title=Title("Warning at (%)")),
+                parameter_form=Float(
+                    title=Title("Warning at (%)"), prefill=DefaultValue(80.0)
+                ),
                 required=True,
             ),
             "critical": DictElement(
-                parameter_form=Float(title=Title("Critical at (%)")),
+                parameter_form=Float(
+                    title=Title("Critical at (%)"), prefill=DefaultValue(90.0)
+                ),
                 required=True,
             ),
         },

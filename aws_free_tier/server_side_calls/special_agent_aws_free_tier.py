@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 
 from cmk.server_side_calls.v1 import (
-    noop_parser,
-    SpecialAgentConfig,
     SpecialAgentCommand,
+    SpecialAgentConfig,
+    noop_parser,
 )
 
 

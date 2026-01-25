@@ -9,13 +9,14 @@ import json
 from collections.abc import Generator
 from typing import Any
 
-from cmk.agent_based.v2 import (
-    AgentSection,
-    CheckPlugin,
-    Metric,
-    Result,
-    Service,
-    State,
+from cmk.agent_based.v2 import AgentSection, CheckPlugin, Metric, Result, Service, State
+
+from .aws_free_tier_helpers import (
+    build_free_tier_name,
+    extract_levels,
+    format_number,
+    get_bytes_multiplier,
+    get_unit_type,
 )
 
 
@@ -44,64 +45,6 @@ def parse_aws_free_tier(string_table: list[list[str]]) -> list[dict[str, Any]]:
 
     # Return the value of the 'FreeTierUsage' key if it exists, otherwise return a list with an error message
     return parsed.get("FreeTierUsage", [{"error": "No Free Tier Services used"}])
-
-
-def get_unit_type(unit: str) -> str:
-    """Map AWS unit to metric suffix for Checkmk graphing.
-
-    Args:
-        unit: AWS unit string (e.g., 'GB', 'Requests', 'Hrs').
-
-    Returns:
-        Metric suffix: 'bytes', 'count', 'hours', or '' for unknown units.
-    """
-    unit_lower = unit.lower()
-    if unit_lower in ("gb", "bytes", "byte", "mb", "kb", "tb"):
-        return "bytes"
-    if unit_lower in ("requests", "request", "count"):
-        return "count"
-    if unit_lower in ("hrs", "hours", "hour", "h", "seconds", "sec", "s"):
-        return "hours"
-    return ""
-
-
-def get_bytes_multiplier(unit: str) -> float:
-    """Get multiplier to convert AWS unit to bytes (decimal/SI).
-
-    Args:
-        unit: AWS unit string (e.g., 'GB', 'MB', 'KB').
-
-    Returns:
-        Multiplier to convert to bytes (1000-based).
-    """
-    multipliers = {
-        "tb": 1e12,
-        "gb": 1e9,
-        "mb": 1e6,
-        "kb": 1e3,
-        "bytes": 1,
-        "byte": 1,
-    }
-    return multipliers.get(unit.lower(), 1)
-
-
-def build_free_tier_name(entry: dict[str, Any]) -> str:
-    """Build the display name for a Free Tier service entry.
-
-    Args:
-        entry: Free Tier entry dict with keys like 'freeTierType', 'service', 'usageType'.
-
-    Returns:
-        Formatted service name like "(ALWAYS_FREE) AmazonS3 (Requests)" or "ERROR".
-    """
-    if entry.get("error"):
-        return "ERROR"
-
-    return (
-        f"({entry.get('freeTierType', 'freeTierType')}) "
-        f"{entry.get('service', 'ServiceName')} "
-        f"({entry.get('usageType', 'usageType')})"
-    )
 
 
 def discover_aws_free_tier(
@@ -139,13 +82,23 @@ def check_aws_free_tier(
         Result: Check result with state and summary message.
         Metric: Performance metrics for graphing.
     """
-    warn = params.get("warning", 80.0)
-    crit = params.get("critical", 90.0)
+    warn, crit = extract_levels(params)
 
     if item == "ERROR":
+        # If section is empty but we are checking ERROR service, it means the error is gone
+        if not section:
+            yield Result(state=State.OK, summary="No error (No data received)")
+            return
+
+        error_msg = section[0].get("error", "No error message found")
+        hint_msg = section[0].get("hint", "")
+
+        summary = f"Error: {error_msg}"
+        if hint_msg:
+            summary += f" (Hint: {hint_msg})"
         yield Result(
             state=State.CRIT,
-            summary=f"Error: {section[0].get('error', 'No error message found')}",
+            summary=summary,
         )
         return
 
@@ -163,20 +116,9 @@ def check_aws_free_tier(
             current_percent = 100 * used_raw / limit_raw if limit_raw > 0 else 0
             forecast_percent = 100 * forecast_raw / limit_raw if limit_raw > 0 else 0
 
-            # Format values for display
-            if 0 < used_raw < 1:
-                used_str = f"{used_raw:.8f}".rstrip("0").rstrip(".")
-            else:
-                # Format used_raw as an integer with thousands separator, then replace ',' with '.' for formatting
-                used_str = f"{used_raw:,.0f}".replace(",", ".")
-
-            # Format the limit raw value the same way
-            if 0 < limit_raw < 1:
-                # Format used_raw with up to 8 decimal places, then remove trailing zeros and any trailing decimal point
-                limit_str = f"{limit_raw:.8f}".rstrip("0").rstrip(".")
-            else:
-                # Format used_raw as an integer with thousands separator, then replace ',' with '.' for formatting
-                limit_str = f"{limit_raw:,.0f}".replace(",", ".")
+            # Format values for display using helper function
+            used_str = format_number(used_raw)
+            limit_str = format_number(limit_raw)
 
             # Default the State is OK
             state = State.OK
@@ -239,6 +181,17 @@ def check_aws_free_tier(
             yield Metric(f"aws_ft_limit_usage{suffix}", graph_limit)
 
             return
+
+    # Check for global error in section before defaulting to 0% usage
+    if section and section[0].get("error"):
+        error_msg = section[0].get("error")
+        hint_msg = section[0].get("hint", "")
+        summary = f"Plugin Error: {error_msg}"
+        if hint_msg:
+            summary += f" (Hint: {hint_msg})"
+
+        yield Result(state=State.UNKNOWN, summary=summary)
+        return
 
     # No match found - likely no usage this month (AWS resets at month start)
     yield Result(state=State.OK, summary="No usage this month (0%)")

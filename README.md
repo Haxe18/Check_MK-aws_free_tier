@@ -15,6 +15,7 @@ Monitors your AWS Free Tier usage and provides forecasts - without incurring any
 - **Configurable Thresholds**: Warning (80%) and critical (90%) thresholds
 - **12-Month Limit Warning**: Optional WARN state for all resources that are only free for 12 months (e.g., EC2, RDS) - reminds you these will cost money after the trial period
 - **Usage Forecasting**: Shows AWS-provided end-of-month usage predictions
+- **Helpful Error Messages**: IAM permission hints and troubleshooting guidance on AWS errors
 - **Zero API Costs**: Uses only free AWS APIs
 
 ---
@@ -39,12 +40,19 @@ Monitors your AWS Free Tier usage and provides forecasts - without incurring any
 
 ## Configuration
 
+### Agent Configuration
 1. Go to **Setup > Agents > VM, Cloud, Container > AWS Free Tier Monitoring**
 2. Configure:
    - AWS Access Key ID
    - AWS Secret Access Key
    - Cache TTL (default: 3600s)
    - Check 12-month limit (optional)
+
+### Threshold Configuration
+1. Go to **Setup > Services > Service monitoring rules > AWS Free Tier levels**
+2. Configure:
+   - Warning threshold (default: 80%)
+   - Critical threshold (default: 90%)
 
 ---
 
@@ -90,6 +98,7 @@ agent_based/aws_free_tier.py > Services + Metrics
 aws_free_tier/
 ├── libexec/agent_aws_free_tier           # Special agent executable
 ├── agent_based/aws_free_tier.py          # Check plugin
+├── agent_based/aws_free_tier_helpers.py  # Helper functions module
 ├── rulesets/aws_free_tier.py             # WATO ruleset
 ├── rulesets/aws_free_tier_levels.py      # Threshold ruleset
 ├── graphing/aws_free_tier.py             # Metrics & graphs
@@ -116,6 +125,18 @@ python local/lib/python3/cmk_addons/plugins/aws_free_tier/libexec/agent_aws_free
 - Check IAM permissions
 - Verify AWS credentials are correct
 - Ensure the AWS account has Free Tier resources
+
+### Common Error Messages
+
+The plugin provides helpful hints for common AWS errors:
+
+| Error | Hint |
+|-------|------|
+| AccessDeniedException | IAM Permission required: `freetier:GetFreeTierUsage` |
+| ExpiredTokenException | AWS credentials have expired |
+| InvalidClientTokenId | Invalid AWS Access Key ID |
+| SignatureDoesNotMatch | Invalid AWS Secret Access Key |
+| EndpointConnectionError | Network/firewall issue |
 
 ---
 
