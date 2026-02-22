@@ -11,7 +11,7 @@ Monitors your AWS Free Tier usage and provides forecasts - without incurring any
 
 - **Free Tier Usage Monitoring**: Tracks consumption for each AWS Free Tier service
 - **Percentage-Based Reporting**: Shows usage as percentage of the Free Tier limit
-- **Absolute & Percentage Graphs**: Visual graphs for both percentage and absolute usage with automatic unit scaling (GB, Requests, Hours)
+- **Absolute & Percentage Graphs**: Visual graphs for both percentage and absolute usage with automatic unit scaling (GB, Requests, Hours, Seconds)
 - **Configurable Thresholds**: Warning (80%) and critical (90%) thresholds
 - **12-Month Limit Warning**: Optional WARN state for all resources that are only free for 12 months (e.g., EC2, RDS) - reminds you these will cost money after the trial period
 - **Usage Forecasting**: Shows AWS-provided end-of-month usage predictions
@@ -59,6 +59,14 @@ Monitors your AWS Free Tier usage and provides forecasts - without incurring any
 ## Services Discovered
 
 - **AWS Free Tier (freeTierType) ServiceName**: One service per Free Tier resource
+
+## Metrics Emitted
+
+- `aws_ft_current_percent`
+- `aws_ft_forecast_percent`
+- `aws_ft_current_usage{_bytes|_count|_hours|_seconds}`
+- `aws_ft_forecast_usage{_bytes|_count|_hours|_seconds}`
+- `aws_ft_limit_usage{_bytes|_count|_hours|_seconds}`
 
 ---
 

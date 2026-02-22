@@ -15,15 +15,17 @@ def get_unit_type(unit: str) -> str:
         unit: AWS unit string (e.g., 'GB', 'Requests', 'Hrs').
 
     Returns:
-        Metric suffix: 'bytes', 'count', 'hours', or '' for unknown units.
+        Metric suffix: 'bytes', 'count', 'hours', 'seconds', or '' for unknown units.
     """
     unit_lower = unit.lower()
     if unit_lower in ("gb", "bytes", "byte", "mb", "kb", "tb"):
         return "bytes"
     if unit_lower in ("requests", "request", "count"):
         return "count"
-    if unit_lower in ("hrs", "hours", "hour", "h", "seconds", "sec", "s"):
+    if unit_lower in ("hrs", "hours", "hour", "h"):
         return "hours"
+    if unit_lower in ("seconds", "sec", "s"):
+        return "seconds"
     return ""
 
 

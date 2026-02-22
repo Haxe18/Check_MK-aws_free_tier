@@ -16,11 +16,12 @@ UNIT_PERCENTAGE = Unit(DecimalNotation("%"))
 UNIT_NUMBER = Unit(DecimalNotation(""))
 UNIT_BYTES = Unit(SINotation("B"))  # Dezimal: KB, MB, GB, TB (1000-basiert)
 UNIT_HOURS = Unit(DecimalNotation("h"))
+UNIT_SECONDS = Unit(DecimalNotation("s"))
 UNIT_COUNT = Unit(DecimalNotation(""))  # Für Requests/Count
 
 # Percentage metrics
-metric_current_percent = Metric(
-    name="current_percent",
+metric_aws_ft_current_percent = Metric(
+    name="aws_ft_current_percent",
     title=Title("Current Tier usage"),
     unit=UNIT_PERCENTAGE,
     color=Color.GREEN,
@@ -34,8 +35,8 @@ metric_forecast_percent = Metric(
 )
 
 # Absolute value metrics
-metric_current_usage = Metric(
-    name="current_usage",
+metric_aws_ft_current_usage = Metric(
+    name="aws_ft_current_usage",
     title=Title("Current Usage (absolute)"),
     unit=UNIT_NUMBER,
     color=Color.GREEN,
@@ -56,8 +57,8 @@ metric_limit_usage = Metric(
 )
 
 # Byte-based metrics (for CloudFront, S3 data transfer, etc.)
-metric_current_usage_bytes = Metric(
-    name="current_usage_bytes",
+metric_aws_ft_current_usage_bytes = Metric(
+    name="aws_ft_current_usage_bytes",
     title=Title("Current Usage"),
     unit=UNIT_BYTES,
     color=Color.GREEN,
@@ -78,8 +79,8 @@ metric_limit_usage_bytes = Metric(
 )
 
 # Count-based metrics (for Requests, API calls, etc.)
-metric_current_usage_count = Metric(
-    name="current_usage_count",
+metric_aws_ft_current_usage_count = Metric(
+    name="aws_ft_current_usage_count",
     title=Title("Current Requests"),
     unit=UNIT_COUNT,
     color=Color.GREEN,
@@ -100,8 +101,8 @@ metric_limit_usage_count = Metric(
 )
 
 # Hour-based metrics (for EC2, Lambda compute time, etc.)
-metric_current_usage_hours = Metric(
-    name="current_usage_hours",
+metric_aws_ft_current_usage_hours = Metric(
+    name="aws_ft_current_usage_hours",
     title=Title("Current Hours"),
     unit=UNIT_HOURS,
     color=Color.GREEN,
@@ -121,18 +122,40 @@ metric_limit_usage_hours = Metric(
     color=Color.RED,
 )
 
+# Seconds-based metrics
+metric_aws_ft_current_usage_seconds = Metric(
+    name="aws_ft_current_usage_seconds",
+    title=Title("Current Seconds"),
+    unit=UNIT_SECONDS,
+    color=Color.GREEN,
+)
+
+metric_forecast_usage_seconds = Metric(
+    name="aws_ft_forecast_usage_seconds",
+    title=Title("Forecasted Seconds"),
+    unit=UNIT_SECONDS,
+    color=Color.DARK_PURPLE,
+)
+
+metric_limit_usage_seconds = Metric(
+    name="aws_ft_limit_usage_seconds",
+    title=Title("Free Tier Limit"),
+    unit=UNIT_SECONDS,
+    color=Color.RED,
+)
+
 # Perfometer showing current and forecast usage percentage
 perfometer_aws_free_tier = StackedPerfometer(
     name="aws_free_tier",
     lower=Perfometer(
-        name="forecast_percent",
+        name="aws_ft_forecast_percent",
         focus_range=FocusRange(Closed(0), Closed(100)),
-        segments=["forecast_percent"],
+        segments=["aws_ft_forecast_percent"],
     ),
     upper=Perfometer(
-        name="current_percent",
+        name="aws_ft_current_percent",
         focus_range=FocusRange(Closed(0), Closed(100)),
-        segments=["current_percent"],
+        segments=["aws_ft_current_percent"],
     ),
 )
 
@@ -140,7 +163,7 @@ perfometer_aws_free_tier = StackedPerfometer(
 graph_aws_free_tier = Graph(
     name="aws_free_tier",
     title=Title("Usage (%)"),
-    compound_lines=["current_percent"],
+    compound_lines=["aws_ft_current_percent"],
     simple_lines=["aws_ft_forecast_percent"],
 )
 
@@ -148,7 +171,7 @@ graph_aws_free_tier = Graph(
 graph_aws_free_tier_absolute = Graph(
     name="aws_free_tier_absolute",
     title=Title("Usage (absolute)"),
-    compound_lines=["current_usage"],
+    compound_lines=["aws_ft_current_usage"],
     simple_lines=["aws_ft_forecast_usage", "aws_ft_limit_usage"],
 )
 
@@ -156,7 +179,7 @@ graph_aws_free_tier_absolute = Graph(
 graph_aws_free_tier_bytes = Graph(
     name="aws_free_tier_bytes",
     title=Title("Usage (Bytes)"),
-    compound_lines=["current_usage_bytes"],
+    compound_lines=["aws_ft_current_usage_bytes"],
     simple_lines=["aws_ft_forecast_usage_bytes", "aws_ft_limit_usage_bytes"],
 )
 
@@ -164,7 +187,7 @@ graph_aws_free_tier_bytes = Graph(
 graph_aws_free_tier_count = Graph(
     name="aws_free_tier_count",
     title=Title("Usage (Requests)"),
-    compound_lines=["current_usage_count"],
+    compound_lines=["aws_ft_current_usage_count"],
     simple_lines=["aws_ft_forecast_usage_count", "aws_ft_limit_usage_count"],
 )
 
@@ -172,6 +195,14 @@ graph_aws_free_tier_count = Graph(
 graph_aws_free_tier_hours = Graph(
     name="aws_free_tier_hours",
     title=Title("Usage (Hours)"),
-    compound_lines=["current_usage_hours"],
+    compound_lines=["aws_ft_current_usage_hours"],
     simple_lines=["aws_ft_forecast_usage_hours", "aws_ft_limit_usage_hours"],
+)
+
+# Seconds graph
+graph_aws_free_tier_seconds = Graph(
+    name="aws_free_tier_seconds",
+    title=Title("Usage (Seconds)"),
+    compound_lines=["aws_ft_current_usage_seconds"],
+    simple_lines=["aws_ft_forecast_usage_seconds", "aws_ft_limit_usage_seconds"],
 )

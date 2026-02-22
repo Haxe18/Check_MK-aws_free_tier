@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
 # Shebang needed only for editors
 
-from cmk.rulesets.v1.form_specs import (
-    DefaultValue,
-    DictElement,
-    Dictionary,
-    Float,
-    List,
-    String,
-)
+from cmk.rulesets.v1.form_specs import DefaultValue, DictElement, Dictionary, Float
 from cmk.rulesets.v1.rule_specs import (
     CheckParameters,
-    Help,
     HostAndItemCondition,
     Title,
     Topic,

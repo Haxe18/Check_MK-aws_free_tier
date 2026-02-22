@@ -130,9 +130,9 @@ class ErrorCollector:
     def summary(self) -> str:
         """Return summary like '1 api, 2 network error(s)'."""
         counts: dict[str, int] = {}
-        for e in self._errors:
-            counts[e.category] = counts.get(e.category, 0) + 1
-        parts = [f"{v} {k}" for k, v in counts.items()]
+        for entry in self._errors:
+            counts[entry.category] = counts.get(entry.category, 0) + 1
+        parts = [f"{value} {key}" for key, value in counts.items()]
         return ", ".join(parts) + " error(s)" if parts else "No errors"
 
 
@@ -199,7 +199,6 @@ def load_cache(path: str, ttl: int, config_key: str) -> tuple[dict[str, Any], in
 
     # Store the modification unix timestamp of the file
     file_mod_time = int(os.path.getmtime(path))
-
     # If file older than ttl
     if time.time() - file_mod_time > ttl:
         # Stop here return emtpy data + No Timestamp
@@ -218,7 +217,7 @@ def load_cache(path: str, ttl: int, config_key: str) -> tuple[dict[str, Any], in
                 return data, file_mod_time
             finally:
                 fcntl.flock(cache_file.fileno(), fcntl.LOCK_UN)
-    except (json.JSONDecodeError, IOError):
+    except (json.JSONDecodeError, OSError):
         return {}, None
 
 
@@ -233,11 +232,12 @@ def save_cache(path: str, data: dict[str, Any], config_key: str) -> None:
         data: Data to serialize as JSON.
         config_key: Configuration key to store for validation.
     """
-    data["_config_key"] = config_key
+    payload = dict(data)
+    payload["_config_key"] = config_key
     with open(path, "w", encoding="utf-8") as cache_file:
         fcntl.flock(cache_file.fileno(), fcntl.LOCK_EX)
         try:
-            json.dump(data, cache_file)
+            json.dump(payload, cache_file)
         finally:
             fcntl.flock(cache_file.fileno(), fcntl.LOCK_UN)
 
@@ -248,7 +248,6 @@ def get_aws_free_tier_usage(
     """Retrieve AWS Free Tier usage data via the 'freetier' API.
 
     Handles pagination automatically to fetch all usage entries.
-    Provides helpful IAM permission hints on access errors.
 
     Args:
         access_key: AWS Access Key ID.
@@ -256,17 +255,17 @@ def get_aws_free_tier_usage(
         check_12_month: If True, mark 12-month Free Tier items for warning.
 
     Returns:
-        Dict with 'FreeTierUsage' key containing list of usage entries,
-        or error information with hints on permission issues.
+        Dict with 'FreeTierUsage' key containing list of usage entries.
 
     Raises:
-        ClientError: On non-permission AWS API errors.
+        ClientError: On AWS API errors.
         EndpointConnectionError: On network/connection errors.
     """
     config = Config(read_timeout=3, connect_timeout=3)
 
     # Init boto3 instance to
     # us-east-1 = https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/freetier.html
+    # Free Tier API is only available in us-east-1 for this endpoint.
     client = boto3.client(
         "freetier",
         aws_access_key_id=access_key,
@@ -275,30 +274,15 @@ def get_aws_free_tier_usage(
         config=config,
     )
 
-    try:
-        # Init results List
-        results: list[dict[str, Any]] = []
-        # Initial request fetch first 100 results
-        response = client.get_free_tier_usage(maxResults=100)
-        # Store response into results, fallback to emtpy list on error
+    results: list[dict[str, Any]] = []
+    response = client.get_free_tier_usage(maxResults=100)
+    results.extend(response.get("freeTierUsages", []))
+
+    while "NextToken" in response:
+        response = client.get_free_tier_usage(
+            maxResults=100, nextToken=response["NextToken"]
+        )
         results.extend(response.get("freeTierUsages", []))
-
-        # Check for multiple pages
-        while "NextToken" in response:
-            # Fetch the next 100er Block data
-            response = client.get_free_tier_usage(
-                maxResults=100, nextToken=response["NextToken"]
-            )
-            results.extend(response.get("freeTierUsages", []))
-
-    except (ClientError, EndpointConnectionError) as error:
-        hint = get_permission_hint(error)
-        return {
-            "FreeTierUsage": [{
-                "error": str(error),
-                "hint": hint,
-            }]
-        }
 
     for result in results:
         # Initial set the force12MonthsWarn to False
@@ -315,6 +299,19 @@ def get_aws_free_tier_usage(
     return {"FreeTierUsage": results}
 
 
+def _build_error_payload(error: Exception | None) -> dict[str, list[dict[str, Any]]]:
+    """Create check-consumable payload from an exception."""
+    if error is None:
+        return {"FreeTierUsage": [{"error": "Unknown error", "hint": None}]}
+
+    return {
+        "FreeTierUsage": [{
+            "error": str(error),
+            "hint": get_permission_hint(error),
+        }]
+    }
+
+
 def main() -> None:
     """Main entry point for the AWS Free Tier special agent.
 
@@ -329,7 +326,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         description="Monitors AWS Free Tier usage.",
-        formatter_class=argparse.RawTextHelpFormatter,    # Preserve newlines in help
+        formatter_class=argparse.RawTextHelpFormatter,
     )
     parser.add_argument("--access-key", required=True, help="AWS Access Key ID")
     parser.add_argument("--secret-key", required=True, help="AWS Secret Access Key")
@@ -374,7 +371,7 @@ def main() -> None:
         debug_log("Cache hit - using cached data", args.debug)
     else:
         debug_log("Cache miss - fetching from AWS API", args.debug)
-        last_error = None
+        last_error: Exception | None = None
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -386,33 +383,27 @@ def main() -> None:
                 cache_timestamp = int(time.time())
                 debug_log("Successfully fetched Free Tier data", args.debug)
                 break
-            except Exception as error:  # pylint: disable=broad-exception-caught
+            except (ClientError, EndpointConnectionError) as error:
                 last_error = error
                 api_calls += 1
                 if is_retryable_error(error) and attempt < MAX_RETRIES - 1:
-                    wait_time = 2 ** attempt
+                    wait_time = 2**attempt
                     debug_log(
                         f"Retryable error, attempt {attempt + 1}/{MAX_RETRIES}, "
                         f"waiting {wait_time}s: {error}",
                         args.debug,
                     )
-                    error_collector.add(
-                        "network", str(error), get_permission_hint(error)
-                    )
+                    error_collector.add("network", str(error), get_permission_hint(error))
                     time.sleep(wait_time)
-                else:
-                    print(
-                        f"ERROR: Failed to fetch Free Tier data: {error}",
-                        file=sys.stderr,
-                    )
-                    error_collector.add("api", str(error), get_permission_hint(error))
-                    data = {
-                        "FreeTierUsage": [{
-                            "error": str(error),
-                            "hint": get_permission_hint(error),
-                        }]
-                    }
-                    break
+                    continue
+
+                print(
+                    f"ERROR: Failed to fetch Free Tier data: {error}",
+                    file=sys.stderr,
+                )
+                error_collector.add("api", str(error), get_permission_hint(error))
+                data = _build_error_payload(error)
+                break
         else:
             # All retries exhausted
             print(
@@ -424,12 +415,7 @@ def main() -> None:
                 f"Failed after {MAX_RETRIES} attempts: {last_error}",
                 get_permission_hint(last_error) if last_error else None,
             )
-            data = {
-                "FreeTierUsage": [{
-                    "error": str(last_error),
-                    "hint": get_permission_hint(last_error) if last_error else None,
-                }]
-            }
+            data = _build_error_payload(last_error)
 
     # Add metadata for elapsed time and cache status
     elapsed = round(time.time() - start_time, 2)

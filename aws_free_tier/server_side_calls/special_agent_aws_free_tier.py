@@ -11,12 +11,13 @@ def _agent_arguments(params, _):
     """
     Map the agent settings from wato to arguments used when calling check script
     """
+    secret = params["aws_secret_access_key"].unsafe()
 
     args = [
         "--access-key",
         str(params.get("aws_access_key_id", "")),
         "--secret-key",
-        params.get("aws_secret_access_key", "").unsafe(),
+        secret,
         "--cache-ttl",
         str(params.get("cache_ttl", 3600)),
     ]
