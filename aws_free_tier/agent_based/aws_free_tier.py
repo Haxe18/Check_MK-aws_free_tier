@@ -46,14 +46,11 @@ def parse_aws_free_tier(string_table: list[list[str]]) -> list[dict[str, Any]]:
         List of Free Tier usage entries, empty list for no data,
         or list with error dict if parsing fails.
     """
-    # Flatten the list of lists and join all lines into a single string
     raw = "".join(line for sublist in string_table for line in sublist)
 
-    # Check if raw string is empty
     if not raw.strip():
         return []
 
-    # Parse the JSON string into a Python dictionary
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as error:
@@ -81,12 +78,20 @@ def discover_aws_free_tier(
         Checkmk Service objects for each Free Tier entry.
     """
     if not section:
-        # No Data - No Service
         return
 
-    # Yield the name of each entry in the Sections
     for entry in section:
         yield Service(item=build_free_tier_name(entry))
+
+
+def _format_error_summary(error_dict: dict[str, Any], prefix: str = "Error") -> str:
+    """Build error summary string from an error dict."""
+    error_msg = error_dict.get("error", "No error message found")
+    hint_msg = error_dict.get("hint", "")
+    summary = f"{prefix}: {error_msg}"
+    if hint_msg:
+        summary += f" (Hint: {hint_msg})"
+    return summary
 
 
 def _check_error_item(section: list[dict[str, Any]]) -> Generator[Result, None, None]:
@@ -94,15 +99,7 @@ def _check_error_item(section: list[dict[str, Any]]) -> Generator[Result, None, 
     if not section:
         yield Result(state=State.OK, summary="No error (No data received)")
         return
-
-    error_msg = section[0].get("error", "No error message found")
-    hint_msg = section[0].get("hint", "")
-
-    summary = f"Error: {error_msg}"
-    if hint_msg:
-        summary += f" (Hint: {hint_msg})"
-
-    yield Result(state=State.CRIT, summary=summary)
+    yield Result(state=State.CRIT, summary=_format_error_summary(section[0]))
 
 
 def _state_from_usage(
@@ -213,13 +210,10 @@ def _emit_no_match_or_plugin_error(
 ) -> Generator[Result | Metric, None, None]:
     """Emit fallback output for unmatched item or global error."""
     if section and section[0].get("error"):
-        error_msg = section[0].get("error")
-        hint_msg = section[0].get("hint", "")
-        summary = f"Plugin Error: {error_msg}"
-        if hint_msg:
-            summary += f" (Hint: {hint_msg})"
-
-        yield Result(state=State.UNKNOWN, summary=summary)
+        yield Result(
+            state=State.UNKNOWN,
+            summary=_format_error_summary(section[0], prefix="Plugin Error"),
+        )
         return
 
     yield Result(state=State.OK, summary="No usage this month (0%)")
