@@ -13,11 +13,10 @@ from cmk.graphing.v1.perfometers import Stacked as StackedPerfometer
 
 # Units
 UNIT_PERCENTAGE = Unit(DecimalNotation("%"))
-UNIT_NUMBER = Unit(DecimalNotation(""))
+UNIT_NUMBER = Unit(DecimalNotation(""))  # Requests/Count und unbekannte Einheiten
 UNIT_BYTES = Unit(SINotation("B"))  # Dezimal: KB, MB, GB, TB (1000-basiert)
 UNIT_HOURS = Unit(DecimalNotation("h"))
 UNIT_SECONDS = Unit(DecimalNotation("s"))
-UNIT_COUNT = Unit(DecimalNotation(""))  # Für Requests/Count
 
 # Percentage metrics
 metric_aws_ft_current_percent = Metric(
@@ -82,21 +81,21 @@ metric_limit_usage_bytes = Metric(
 metric_aws_ft_current_usage_count = Metric(
     name="aws_ft_current_usage_count",
     title=Title("Current Requests"),
-    unit=UNIT_COUNT,
+    unit=UNIT_NUMBER,
     color=Color.GREEN,
 )
 
 metric_forecast_usage_count = Metric(
     name="aws_ft_forecast_usage_count",
     title=Title("Forecasted Requests"),
-    unit=UNIT_COUNT,
+    unit=UNIT_NUMBER,
     color=Color.DARK_PURPLE,
 )
 
 metric_limit_usage_count = Metric(
     name="aws_ft_limit_usage_count",
     title=Title("Free Tier Limit"),
-    unit=UNIT_COUNT,
+    unit=UNIT_NUMBER,
     color=Color.RED,
 )
 

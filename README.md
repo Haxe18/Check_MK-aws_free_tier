@@ -41,7 +41,7 @@ Monitors your AWS Free Tier usage and provides forecasts - without incurring any
 ## Configuration
 
 ### Agent Configuration
-1. Go to **Setup > Agents > VM, Cloud, Container > AWS Free Tier Monitoring**
+1. Go to **Setup > Agents > VM, cloud, container > Amazon Web Services (AWS) Free Tier**
 2. Configure:
    - AWS Access Key ID
    - AWS Secret Access Key
@@ -80,7 +80,7 @@ Monitors your AWS Free Tier usage and provides forecasts - without incurring any
 ### Via Command Line
 
 ```bash
-mkp install aws_free_tier-1.0.0.mkp && mpk enable aws_free_tier-1.0.0.mkp
+mkp add aws_free_tier-<version>.mkp && mkp enable aws_free_tier <version>
 ```
 
 ## Architecture

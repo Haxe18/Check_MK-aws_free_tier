@@ -75,11 +75,13 @@ def format_number(value: float) -> str:
         value: The numeric value to format.
 
     Returns:
-        Formatted string with thousands separator (.) or decimal precision.
+        Formatted string like "1,234.5": thousands separator (,) and up to
+        two decimals; values below 1 keep up to eight decimals.
     """
     if 0 < value < 1:
         return f"{value:.8f}".rstrip("0").rstrip(".")
-    return f"{value:,.0f}".replace(",", ".")
+    formatted = f"{value:,.2f}"
+    return formatted.rstrip("0").rstrip(".")
 
 
 def extract_levels(

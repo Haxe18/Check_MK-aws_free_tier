@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 # Shebang needed only for editors
 
+from cmk.rulesets.v1 import Title
 from cmk.rulesets.v1.form_specs import DefaultValue, DictElement, Dictionary, Float
-from cmk.rulesets.v1.rule_specs import (
-    CheckParameters,
-    HostAndItemCondition,
-    Title,
-    Topic,
-)
+from cmk.rulesets.v1.rule_specs import CheckParameters, HostAndItemCondition, Topic
 
 
 def _parameter_valuespec_aws_free_tier_levels():

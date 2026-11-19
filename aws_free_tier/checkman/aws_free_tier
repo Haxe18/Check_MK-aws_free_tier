@@ -9,5 +9,9 @@ description:
  and reports it as a percentage of the allocated free limit. This allows you
  to track your consumption and avoid unexpected costs.
 
+item:
+ The Free Tier type, the AWS service and the usage type, for example
+ {(Always Free) AmazonS3 (Requests-Tier1)}.
+
 discovery:
  One service is created for each used Free Tier.

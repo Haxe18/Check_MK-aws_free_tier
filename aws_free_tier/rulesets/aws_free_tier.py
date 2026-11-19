@@ -6,12 +6,12 @@ from cmk.rulesets.v1.form_specs import (
     DefaultValue,
     DictElement,
     Dictionary,
+    Integer,
     Password,
     String,
     migrate_to_password,
     validators,
 )
-from cmk.rulesets.v1.form_specs._basic import Integer
 from cmk.rulesets.v1.rule_specs import SpecialAgent, Topic
 
 

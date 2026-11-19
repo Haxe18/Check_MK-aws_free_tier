@@ -99,6 +99,9 @@ def _check_error_item(section: list[dict[str, Any]]) -> Generator[Result, None, 
     if not section:
         yield Result(state=State.OK, summary="No error (No data received)")
         return
+    if not section[0].get("error"):
+        yield Result(state=State.OK, summary="No error")
+        return
     yield Result(state=State.CRIT, summary=_format_error_summary(section[0]))
 
 
@@ -175,8 +178,13 @@ def _emit_entry_results(
 
     yield Result(state=state, summary=summary)
 
-    yield Metric("aws_ft_current_percent", current_percent, boundaries=(0, 100))
-    yield Metric("aws_ft_forecast_percent", forecast_percent, boundaries=(0, 100))
+    yield Metric(
+        "aws_ft_current_percent",
+        current_percent,
+        levels=(warn, crit),
+        boundaries=(0, None),
+    )
+    yield Metric("aws_ft_forecast_percent", forecast_percent, boundaries=(0, None))
 
     suffix, graph_used, graph_forecast, graph_limit = _metric_values_for_unit(
         used_raw, forecast_raw, limit_raw, unit
@@ -217,8 +225,8 @@ def _emit_no_match_or_plugin_error(
         return
 
     yield Result(state=State.OK, summary="No usage this month (0%)")
-    yield Metric("aws_ft_current_percent", 0.0, boundaries=(0, 100))
-    yield Metric("aws_ft_forecast_percent", 0.0, boundaries=(0, 100))
+    yield Metric("aws_ft_current_percent", 0.0, boundaries=(0, None))
+    yield Metric("aws_ft_forecast_percent", 0.0, boundaries=(0, None))
 
 
 def check_aws_free_tier(

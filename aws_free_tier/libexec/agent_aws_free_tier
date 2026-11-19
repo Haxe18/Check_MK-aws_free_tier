@@ -25,7 +25,10 @@ You can run this script manually on the Checkmk server to test it or to
 see the output directly. You need to provide the AWS credentials.
 
 Usage:
-    python3 aws_free_tier.py --access-key <AWS_ACCESS_KEY_ID> --secret-key <AWS_SECRET_ACCESS_KEY> [--check-12-month]
+    ./agent_aws_free_tier --access-key <AWS_ACCESS_KEY_ID> --secret-key <AWS_SECRET_ACCESS_KEY> [--check-12-month]
+
+Checkmk itself does not pass the secret, but a password store reference
+(--secret-key-reference <id>:<store file>), which the agent looks up.
 
 Options:
     --access-key <AWS_ACCESS_KEY_ID>      Your AWS Access Key ID.
@@ -34,28 +37,36 @@ Options:
     --check-12-month                      Optional - Include 12-month Free Tier limits in checks.
 
 Example:
-    python3 aws_free_tier.py --access-key AKIA... --secret-key wJal... --cache-ttl 3600 --check-12-month
+    ./agent_aws_free_tier --access-key AKIA... --secret-key wJal... --cache-ttl 3600 --check-12-month
 """
 
 import argparse
-import fcntl
+import hashlib
 import json
 import os
 import sys
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import boto3
 import setproctitle
 from botocore.client import Config
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    ReadTimeoutError,
+)
+from cmk.utils.password_store import lookup
 from cmk.utils.paths import tmp_dir
 
 # Retry configuration
 MAX_RETRIES = 3
-RETRYABLE_ERROR_CODES = ("Throttling", "ServiceUnavailable", "InternalError")
+RETRYABLE_ERROR_CODES = ("ThrottlingException", "InternalServerException")
+# Timeouts are already retried by botocore itself, so they are reported, not retried here
+NETWORK_ERRORS = (EndpointConnectionError, ConnectTimeoutError, ReadTimeoutError)
 
 # IAM Permission Hints for common AWS errors
 IAM_HINTS: dict[str, str] = {
@@ -79,61 +90,9 @@ def get_permission_hint(error: Exception) -> str:
     if isinstance(error, ClientError):
         error_code = error.response.get("Error", {}).get("Code", "")
         return IAM_HINTS.get(error_code, f"AWS Error: {error_code}")
-    if isinstance(error, EndpointConnectionError):
+    if isinstance(error, NETWORK_ERRORS):
         return IAM_HINTS["EndpointConnectionError"]
     return "Unknown error - check AWS credentials and network"
-
-
-@dataclass
-class FreeTierError:
-    """Structured error with category and optional hint."""
-
-    category: str  # "api", "cache", "parse", "network"
-    message: str
-    hint: str | None = None
-    timestamp: float = field(default_factory=time.time)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert error to dictionary representation."""
-        return {
-            "category": self.category,
-            "message": self.message,
-            "hint": self.hint,
-            "timestamp": self.timestamp,
-        }
-
-
-class ErrorCollector:
-    """Collects and aggregates errors during agent execution."""
-
-    def __init__(self) -> None:
-        self._errors: list[FreeTierError] = []
-
-    def add(self, category: str, message: str, hint: str | None = None) -> None:
-        """Add an error to the collector.
-
-        Args:
-            category: Error category (api, cache, parse, network).
-            message: Error message.
-            hint: Optional helpful hint for resolving the error.
-        """
-        self._errors.append(FreeTierError(category, message, hint))
-
-    def has_errors(self) -> bool:
-        """Check if any errors have been collected."""
-        return len(self._errors) > 0
-
-    def to_list(self) -> list[dict[str, Any]]:
-        """Convert all errors to list of dictionaries."""
-        return [e.to_dict() for e in self._errors]
-
-    def summary(self) -> str:
-        """Return summary like '1 api, 2 network error(s)'."""
-        counts: dict[str, int] = {}
-        for entry in self._errors:
-            counts[entry.category] = counts.get(entry.category, 0) + 1
-        parts = [f"{value} {key}" for key, value in counts.items()]
-        return ", ".join(parts) + " error(s)" if parts else "No errors"
 
 
 def debug_log(message: str, debug: bool) -> None:
@@ -164,25 +123,23 @@ def is_retryable_error(error: Exception) -> bool:
     return False
 
 
-def cache_path(profile: str) -> str:
-    """Return the path to the cache file for the given profile.
+def cache_path(access_key: str) -> str:
+    """Return the path to the cache file for the given access key.
 
     Args:
-        profile: Identifier for the cache file (typically last 4 chars of access key).
+        access_key: AWS Access Key ID; its hash identifies the cache file.
 
     Returns:
         Absolute path to the JSON cache file.
     """
-    aws_cache_file = os.path.join(tmp_dir, "agents", "agent_aws_free_tier")
-    Path(aws_cache_file).mkdir(parents=True, exist_ok=True)
-    return os.path.join(aws_cache_file, f"aws_free_tier_{profile}.json")
+    aws_cache_dir = os.path.join(tmp_dir, "agents", "agent_aws_free_tier")
+    Path(aws_cache_dir).mkdir(parents=True, exist_ok=True)
+    profile = hashlib.sha256(access_key.encode("utf-8")).hexdigest()[:16]
+    return os.path.join(aws_cache_dir, f"aws_free_tier_{profile}.json")
 
 
 def load_cache(path: str, ttl: int, config_key: str) -> tuple[dict[str, Any], int | None]:
-    """Load cached data if not expired and config matches, with file locking.
-
-    Uses shared (read) locking to prevent race conditions when multiple
-    agent instances access the cache simultaneously.
+    """Load cached data if not expired and config matches.
 
     Args:
         path: Path to the cache file.
@@ -193,53 +150,46 @@ def load_cache(path: str, ttl: int, config_key: str) -> tuple[dict[str, Any], in
         Tuple of (data, timestamp) where timestamp is the cache file's mtime,
         or (empty dict, None) if cache is missing/expired/invalid/config mismatch.
     """
-    if not os.path.exists(path):
-        # Stop here return emtpy data + No Timestamp
-        return {}, None
-
-    # Store the modification unix timestamp of the file
-    file_mod_time = int(os.path.getmtime(path))
-    # If file older than ttl
-    if time.time() - file_mod_time > ttl:
-        # Stop here return emtpy data + No Timestamp
-        return {}, None
-
     try:
-        # Open cache
+        file_mod_time = int(os.path.getmtime(path))
+        if time.time() - file_mod_time > ttl:
+            return {}, None
+
         with open(path, "r", encoding="utf-8") as cache_file:
-            fcntl.flock(cache_file.fileno(), fcntl.LOCK_SH)
-            try:
-                data = json.load(cache_file)
-                # Config-Key Validation: Invalidate if config changed
-                if data.get("_config_key") != config_key:
-                    return {}, None
-                # Return Data from json file and modification time
-                return data, file_mod_time
-            finally:
-                fcntl.flock(cache_file.fileno(), fcntl.LOCK_UN)
+            data = json.load(cache_file)
     except (json.JSONDecodeError, OSError):
         return {}, None
 
+    # Config-Key Validation: Invalidate if config changed
+    if data.get("_config_key") != config_key:
+        return {}, None
+    return data, file_mod_time
+
 
 def save_cache(path: str, data: dict[str, Any], config_key: str) -> None:
-    """Save data to cache file with config key and exclusive file locking.
+    """Save data to cache file together with the config key.
 
-    Uses exclusive (write) locking to prevent race conditions when multiple
-    agent instances try to write the cache simultaneously.
+    Writes to a temporary file and renames it, so readers never see a
+    half-written cache.
 
     Args:
         path: Path to the cache file.
         data: Data to serialize as JSON.
         config_key: Configuration key to store for validation.
+
+    Raises:
+        OSError: If the cache file cannot be written.
     """
     payload = dict(data)
     payload["_config_key"] = config_key
-    with open(path, "w", encoding="utf-8") as cache_file:
-        fcntl.flock(cache_file.fileno(), fcntl.LOCK_EX)
-        try:
+    temp_path = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as cache_file:
             json.dump(payload, cache_file)
-        finally:
-            fcntl.flock(cache_file.fileno(), fcntl.LOCK_UN)
+        os.replace(temp_path, path)
+    except OSError:
+        Path(temp_path).unlink(missing_ok=True)
+        raise
 
 
 def get_aws_free_tier_usage(
@@ -259,7 +209,7 @@ def get_aws_free_tier_usage(
 
     Raises:
         ClientError: On AWS API errors.
-        EndpointConnectionError: On network/connection errors.
+        BotoCoreError: On network, timeout and other client-side errors.
     """
     config = Config(read_timeout=3, connect_timeout=3)
 
@@ -278,9 +228,9 @@ def get_aws_free_tier_usage(
     response = client.get_free_tier_usage(maxResults=100)
     results.extend(response.get("freeTierUsages", []))
 
-    while "NextToken" in response:
+    while response.get("nextToken"):
         response = client.get_free_tier_usage(
-            maxResults=100, nextToken=response["NextToken"]
+            maxResults=100, nextToken=response["nextToken"]
         )
         results.extend(response.get("freeTierUsages", []))
 
@@ -299,11 +249,8 @@ def get_aws_free_tier_usage(
     return {"FreeTierUsage": results}
 
 
-def _build_error_payload(error: Exception | None) -> dict[str, list[dict[str, Any]]]:
+def _build_error_payload(error: Exception) -> dict[str, list[dict[str, Any]]]:
     """Create check-consumable payload from an exception."""
-    if error is None:
-        return {"FreeTierUsage": [{"error": "Unknown error", "hint": None}]}
-
     return {
         "FreeTierUsage": [{
             "error": str(error),
@@ -312,16 +259,70 @@ def _build_error_payload(error: Exception | None) -> dict[str, list[dict[str, An
     }
 
 
+def fetch_with_retries(
+    access_key: str, secret_key: str, check_12_month: bool, debug: bool
+) -> tuple[dict[str, list[dict[str, Any]]], bool]:
+    """Fetch Free Tier usage, retrying transient errors with exponential backoff.
+
+    Args:
+        access_key: AWS Access Key ID.
+        secret_key: AWS Secret Access Key.
+        check_12_month: If True, mark 12-month Free Tier items for warning.
+        debug: If True, print debug messages to stderr.
+
+    Returns:
+        Tuple of (payload, success). On failure the payload is the error payload.
+    """
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            return get_aws_free_tier_usage(access_key, secret_key, check_12_month), True
+        except (ClientError, BotoCoreError) as error:
+            if is_retryable_error(error) and attempt < MAX_RETRIES:
+                wait_time = 2 ** (attempt - 1)
+                debug_log(
+                    f"Retryable error, attempt {attempt}/{MAX_RETRIES}, "
+                    f"waiting {wait_time}s: {error}",
+                    debug,
+                )
+                time.sleep(wait_time)
+                continue
+
+            print(
+                f"ERROR: Failed to fetch Free Tier data after {attempt} attempt(s): {error}",
+                file=sys.stderr,
+            )
+            return _build_error_payload(error), False
+
+    raise AssertionError("unreachable: every attempt returns or continues")
+
+
+def resolve_secret_key(secret_key: str | None, secret_key_reference: str | None) -> str:
+    """Return the AWS secret key, given directly or as password store reference.
+
+    Args:
+        secret_key: Secret key in plain text (manual execution), or None.
+        secret_key_reference: "<password id>:<password store file>" as passed
+            by Checkmk, or None.
+
+    Returns:
+        The AWS Secret Access Key.
+
+    Raises:
+        ValueError: If the referenced password is not in the password store.
+    """
+    if secret_key is not None:
+        return secret_key
+    password_id, _, store_file = (secret_key_reference or "").rpartition(":")
+    return lookup(Path(store_file), password_id)
+
+
 def main() -> None:
     """Main entry point for the AWS Free Tier special agent.
 
     Parses command-line arguments, fetches Free Tier usage data (with caching),
-    and outputs JSON in Checkmk agent format. Includes retry logic with
-    exponential backoff for transient errors.
+    and outputs JSON in Checkmk agent format.
     """
-    start_time = time.time()
-
-    # Call setproctitle (aka. set process name) to hide the passed secret key
+    # Call setproctitle (aka. set process name) to hide a manually passed secret key
     setproctitle.setproctitle("aws_free_tier_agent")
 
     parser = argparse.ArgumentParser(
@@ -329,7 +330,12 @@ def main() -> None:
         formatter_class=argparse.RawTextHelpFormatter,
     )
     parser.add_argument("--access-key", required=True, help="AWS Access Key ID")
-    parser.add_argument("--secret-key", required=True, help="AWS Secret Access Key")
+    secret_group = parser.add_mutually_exclusive_group(required=True)
+    secret_group.add_argument("--secret-key", help="AWS Secret Access Key (manual execution)")
+    secret_group.add_argument(
+        "--secret-key-reference",
+        help="Password store reference '<id>:<store file>' (passed by Checkmk)",
+    )
     parser.add_argument(
         "--cache-ttl",
         type=int,
@@ -355,79 +361,31 @@ def main() -> None:
     config_key = f"ttl={args.cache_ttl},12m={args.check_12_month}"
     debug_log(f"Config key: {config_key}", args.debug)
 
-    # Define the cache file, based on parts of the access key
-    cache_file = cache_path(args.access_key[-4:])
+    cache_file = cache_path(args.access_key)
     debug_log(f"Cache path: {cache_file}", args.debug)
 
-    # Initialize error collector and API call counter
-    error_collector = ErrorCollector()
-    api_calls = 0
-
-    # Load cache ...
     data, cache_timestamp = load_cache(cache_file, args.cache_ttl, config_key)
-    cache_hit = bool(data and cache_timestamp)
 
-    if cache_hit:
+    if cache_timestamp:
         debug_log("Cache hit - using cached data", args.debug)
     else:
         debug_log("Cache miss - fetching from AWS API", args.debug)
-        last_error: Exception | None = None
-
-        for attempt in range(MAX_RETRIES):
-            try:
-                data = get_aws_free_tier_usage(
-                    args.access_key, args.secret_key, args.check_12_month
-                )
-                api_calls += 1
-                save_cache(cache_file, data, config_key)
-                cache_timestamp = int(time.time())
-                debug_log("Successfully fetched Free Tier data", args.debug)
-                break
-            except (ClientError, EndpointConnectionError) as error:
-                last_error = error
-                api_calls += 1
-                if is_retryable_error(error) and attempt < MAX_RETRIES - 1:
-                    wait_time = 2**attempt
-                    debug_log(
-                        f"Retryable error, attempt {attempt + 1}/{MAX_RETRIES}, "
-                        f"waiting {wait_time}s: {error}",
-                        args.debug,
-                    )
-                    error_collector.add("network", str(error), get_permission_hint(error))
-                    time.sleep(wait_time)
-                    continue
-
-                print(
-                    f"ERROR: Failed to fetch Free Tier data: {error}",
-                    file=sys.stderr,
-                )
-                error_collector.add("api", str(error), get_permission_hint(error))
-                data = _build_error_payload(error)
-                break
+        try:
+            secret_key = resolve_secret_key(args.secret_key, args.secret_key_reference)
+        except ValueError as error:
+            print(f"ERROR: Could not read secret key: {error}", file=sys.stderr)
+            data, success = _build_error_payload(error), False
         else:
-            # All retries exhausted
-            print(
-                f"ERROR: Failed after {MAX_RETRIES} attempts: {last_error}",
-                file=sys.stderr,
+            data, success = fetch_with_retries(
+                args.access_key, secret_key, args.check_12_month, args.debug
             )
-            error_collector.add(
-                "api",
-                f"Failed after {MAX_RETRIES} attempts: {last_error}",
-                get_permission_hint(last_error) if last_error else None,
-            )
-            data = _build_error_payload(last_error)
-
-    # Add metadata for elapsed time and cache status
-    elapsed = round(time.time() - start_time, 2)
-    data["_metadata"] = {
-        "elapsed_seconds": elapsed,
-        "cache_hit": cache_hit,
-        "api_calls": api_calls,
-    }
-    data["_errors"] = error_collector.to_list()
-    debug_log(f"Elapsed time: {elapsed}s, cache_hit: {cache_hit}", args.debug)
-    if error_collector.has_errors():
-        debug_log(f"Errors: {error_collector.summary()}", args.debug)
+        if success:
+            debug_log("Successfully fetched Free Tier data", args.debug)
+            cache_timestamp = int(time.time())
+            try:
+                save_cache(cache_file, data, config_key)
+            except OSError as error:
+                print(f"WARNING: Could not write cache file: {error}", file=sys.stderr)
 
     # Define info about a possible cache timestamp
     cache_details = (
